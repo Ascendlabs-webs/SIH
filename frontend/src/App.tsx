@@ -579,6 +579,9 @@ export default function App() {
                       <div><span>Latency</span><b>{uploadResult.latency_ms.toFixed(0)} ms</b></div>
                       <div><span>Detector</span><b>{uploadResult.detector.toUpperCase()}</b></div>
                     </div>
+                    {uploadResult.detector === 'demo' && (
+                      <div className="notice">⚠ Scored by the <b>DEMO heuristic</b>, not a trained model. Modern neural TTS can pass as human here — start the backend with <span className="mono">VAUTH_DETECTOR=spectra3</span> for REAL ML scoring.</div>
+                    )}
                     <div className={`reco-box ${uploadResult.risk_score < 0.6 ? 'ok' : 'bad'}`}><span className="reco-ic">{uploadResult.risk_score < 0.6 ? '✔' : '⚠'}</span><div><strong>{uploadResult.recommendation}</strong></div></div>
                   </>
                 ) : (
