@@ -19,6 +19,14 @@ const DEFAULT_CTX: CallContext = {
 };
 
 type Page = 'dashboard' | 'live' | 'upload' | 'monitor' | 'analytics' | 'model' | 'bank' | 'api' | 'docs';
+const PAGE_KEYS: Page[] = ['dashboard', 'live', 'upload', 'monitor', 'analytics', 'model', 'bank', 'api', 'docs'];
+function pageFromPath(pathname: string): Page {
+  const seg = pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as Page;
+  return PAGE_KEYS.includes(seg) ? seg : 'dashboard';
+}
+function pathForPage(p: Page): string {
+  return p === 'dashboard' ? '/' : `/${p}`;
+}
 const BACKEND: string = (import.meta.env.VITE_API_URL as string | undefined) || 'http://127.0.0.1:8000';
 
 function fmtTimer(total: number): string {
@@ -85,7 +93,18 @@ export default function App() {
   const [prot, setProt] = useState<ProtectionSnapshot | null>(null);
   const [model, setModel] = useState<ModelStatus | null>(null);
   const [vonage, setVonage] = useState<VonageStatus | null>(null);
-  const [page, setPage] = useState<Page>('dashboard');
+  const [page, setPageState] = useState<Page>(() => pageFromPath(window.location.pathname));
+  const [waking, setWaking] = useState(false);
+  const setPage = (p: Page) => {
+    setPageState(p);
+    const target = pathForPage(p);
+    if (window.location.pathname !== target) window.history.pushState({}, '', target);
+  };
+  useEffect(() => {
+    const onPop = () => setPageState(pageFromPath(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('vauth-theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -135,17 +154,19 @@ export default function App() {
   const mic = useMic(onMicChunk);
 
   useEffect(() => {
-    fetchStatus().then(setStatus).catch(() => setStatus(null));
-    getModelStatus().then(setModel).catch(() => setModel(null));
-    getVonageStatus().then(setVonage).catch(() => undefined);
-    refreshProtection();
-    const id = setInterval(() => {
-      fetchStatus().then(setStatus).catch(() => undefined);
-      getModelStatus().then(setModel).catch(() => undefined);
-      getVonageStatus().then(setVonage).catch(() => undefined);
+    let alive = true;
+    const wakeTimer = setTimeout(() => { if (alive) setWaking(true); }, 2500);
+    const poll = () => {
+      fetchStatus()
+        .then((s) => { if (alive) { setStatus(s); setWaking(false); clearTimeout(wakeTimer); } })
+        .catch(() => { if (alive) setStatus((prev) => prev ?? null); });
+      getModelStatus().then((m) => { if (alive) setModel(m); }).catch(() => undefined);
+      getVonageStatus().then((v) => { if (alive) setVonage(v); }).catch(() => undefined);
       refreshProtection();
-    }, 5000);
-    return () => clearInterval(id);
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    return () => { alive = false; clearTimeout(wakeTimer); clearInterval(id); };
   }, []);
 
   useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
@@ -431,6 +452,7 @@ export default function App() {
           </div>
         </header>
 
+        {waking && !status && <div className="notice page-banner">⏳ Waking up backend… hosted free tier can take ~30–60 s after idle. Retrying automatically.</div>}
         {model?.warning && <div className="warn">⚠ {model.warning}</div>}
         {banner && page !== 'live' && page !== 'upload' && <div className="notice page-banner">{banner}</div>}
 
@@ -523,7 +545,7 @@ export default function App() {
               <div className="card risk">
                 <div className="card-head sm"><span className="gauge-ic">◍</span><div><strong>Current Risk</strong><small>AI-generated voice probability</small></div></div>
                 <RiskGauge risk={risk} level={level} classification={classification} />
-                <div className="risk-sub">backend {status ? `${status.detector.toUpperCase()} · ${status.window_seconds}s windows` : '…'}</div>
+                <div className="risk-sub">backend {status ? `${(model?.active_detector ?? status.detector).toUpperCase()} · ${status.window_seconds}s windows` : '…'}</div>
               </div>
               <div className="card call">
                 <div className="card-head sm"><span className="call-ic">☎</span><div><strong>Call Information</strong><small>Details about the current session</small></div></div>
@@ -533,7 +555,7 @@ export default function App() {
                   <div><span>Duration</span><b>{fmtTimer(elapsed)}</b></div>
                   <div><span>Sample Rate</span><b>16 kHz</b></div>
                   <div><span>Channels</span><b>Mono</b></div>
-                  <div><span>VAD Status</span><b><span className="vdot on" /> {last?.vad_active ? 'Active' : 'Active'}</b></div>
+                  <div><span>VAD Status</span><b><span className={`vdot ${last?.vad_active ? 'on' : ''}`} /> {last?.vad_active ? 'Active' : last ? 'Inactive' : 'Idle'}</b></div>
                   <div><span>Backend</span><b>{model?.is_demo === false ? 'REAL ML' : 'DEMO'} ({status?.window_seconds ?? 2.5}s window)</b></div>
                   <div><span>Sensitive Action</span><button className={`switch ${ctx.sensitive_action ? 'on' : ''}`} onClick={() => setCtx({ ...ctx, sensitive_action: !ctx.sensitive_action })} aria-label="sensitive action"><em />{ctx.sensitive_action ? 'Enabled' : 'Off'}</button></div>
                 </div>
@@ -567,6 +589,9 @@ export default function App() {
                   <small>16 kHz mono recommended · max 10 MB</small>
                 </div>
                 <input ref={fileRef} type="file" accept=".wav,audio/wav" hidden onChange={(e) => void onUpload(e.target.files?.[0])} />
+                {model?.is_demo && (
+                  <div className="notice">⚠ Running in <b>DEMO heuristic</b> mode — modern neural TTS can score as human here. Use a local backend with <span className="mono">VAUTH_DETECTOR=spectra3</span> for REAL ML scoring.</div>
+                )}
                 {banner && <div className="notice">{banner}</div>}
               </div>
               <div className="card risk">
@@ -667,7 +692,7 @@ export default function App() {
                   <div><span>Checkpoint</span><b className="mono">{model?.model_path ?? '—'}</b></div>
                   <div><span>Device</span><b>{model?.device ?? 'cpu'}</b></div>
                   <div><span>Parameters</span><b>{model?.num_params ? model.num_params.toLocaleString() : '—'}</b></div>
-                  <div><span>Loaded</span><b>{model?.model_loaded ? 'Yes' : 'No (DEMO fallback)'}</b></div>
+                  <div><span>Loaded</span><b>{model?.model_loaded ? 'Yes' : model?.warning ? 'No (DEMO fallback)' : 'No (DEMO mode)'}</b></div>
                 </div>
                 {model?.warning && <div className="notice">{model.warning}</div>}
                 <p className="muted">Switch with <span className="mono">VAUTH_DETECTOR</span> (demo | ml | aasist | spectra | spectra3 | w2v2_aasist). Missing checkpoint falls back to DEMO with an explicit warning.</p>

@@ -35,8 +35,18 @@ ROOT = Path(__file__).resolve().parents[3]
 @router.get("/status", response_model=StatusResponse)
 def status() -> StatusResponse:
     s = get_settings()
+    det = get_pipeline().detector
+    active = getattr(det, "name", s.detector)
+    is_demo = bool(getattr(det, "is_demo", True))
+    model_name = getattr(det, "model_name", active)
+    label = (
+        getattr(det, "label", "DEMO MODEL — Replace with trained anti-spoof model for production evaluation")
+        if is_demo
+        else f"REAL ML — {model_name}"
+    )
     return StatusResponse(
-        detector=s.detector if s.detector in ("demo", "ml") else "demo",
+        detector=active,
+        detector_label=label,
         target_sample_rate=s.target_sample_rate,
         window_seconds=s.window_seconds,
         store_raw_audio=s.store_raw_audio,
