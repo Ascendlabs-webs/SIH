@@ -4,6 +4,8 @@
   "outputDirectory": "frontend/dist",
   "framework": "vite",
   "rewrites": [
+    { "source": "/api/:path*", "destination": "https://sih-xlnv.onrender.com/api/:path*" },
+    { "source": "/health", "destination": "https://sih-xlnv.onrender.com/health" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

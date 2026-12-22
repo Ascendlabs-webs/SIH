@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { analyzeFile, bankUrl, fetchStatus, getModelStatus, getProtection, getVonageStatus, protectionAction, resetDemo, startDemo } from './services/api';
+import { analyzeFile, bankUrl, fetchHistory, fetchStatus, getModelStatus, getProtection, getVonageStatus, protectionAction, resetDemo, startDemo } from './services/api';
 import { useVAuthWS } from './hooks/useVAuth';
 import { useMic } from './hooks/useMic';
 import { RiskGauge } from './components/RiskGauge';
@@ -153,6 +153,7 @@ export default function App() {
   };
   const mic = useMic(onMicChunk);
 
+  const seenTsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let alive = true;
     const wakeTimer = setTimeout(() => { if (alive) setWaking(true); }, 2500);
@@ -162,12 +163,25 @@ export default function App() {
         .catch(() => { if (alive) setStatus((prev) => prev ?? null); });
       getModelStatus().then((m) => { if (alive) setModel(m); }).catch(() => undefined);
       getVonageStatus().then((v) => { if (alive) setVonage(v); }).catch(() => undefined);
+      fetchHistory(40)
+        .then((items) => {
+          if (!alive || !items.length) return;
+          for (const item of items) {
+            if (!item.timestamp || seenTsRef.current.has(item.timestamp)) continue;
+            seenTsRef.current.add(item.timestamp);
+            // Stream live server-side calls (e.g. Vonage /ws/vonage) straight into the dashboard.
+            if (item.call_type === 'vonage' || (!mic.active && item.call_type !== 'upload')) {
+              pushResult(item);
+            }
+          }
+        })
+        .catch(() => undefined);
       refreshProtection();
     };
     poll();
-    const id = setInterval(poll, 5000);
+    const id = setInterval(poll, 2500);
     return () => { alive = false; clearTimeout(wakeTimer); clearInterval(id); };
-  }, []);
+  }, [mic.active, pushResult]);
 
   useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
 
@@ -335,7 +349,7 @@ export default function App() {
   const timeStr = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const reco = last?.recommendation ?? 'Likely genuine — proceed normally. No immediate action required.';
   const recoOk = (last?.risk_score ?? 0.11) < 0.6;
-  const banner = notice ?? lastError ?? mic.error;
+  const banner = mic.error ?? lastError ?? notice;
 
   // Toasts mirror the notice banner (auto-dismiss, closable).
   const bannerRef = useRef<string | null>(null);
@@ -585,10 +599,10 @@ export default function App() {
                   onClick={() => fileRef.current?.click()}
                 >
                   <div className="dz-ic">⤒</div>
-                  <strong>{busy ? 'Analysing…' : 'Drop a WAV here or click to browse'}</strong>
-                  <small>16 kHz mono recommended · max 10 MB</small>
+                  <strong>{busy ? 'Analysing…' : 'Drop an audio file here or click to browse'}</strong>
+                  <small>WAV, FLAC, or OGG (16 kHz mono recommended) · max 10 MB · full-file multi-window scan</small>
                 </div>
-                <input ref={fileRef} type="file" accept=".wav,audio/wav" hidden onChange={(e) => void onUpload(e.target.files?.[0])} />
+                <input ref={fileRef} type="file" accept=".wav,.flac,.ogg,.mp3,.m4a,.webm,audio/*" hidden onChange={(e) => void onUpload(e.target.files?.[0])} />
                 {model?.is_demo && (
                   <div className="notice">⚠ Running in <b>DEMO heuristic</b> mode — modern neural TTS can score as human here. Use a local backend with <span className="mono">VAUTH_DETECTOR=spectra3</span> for REAL ML scoring.</div>
                 )}
@@ -604,6 +618,13 @@ export default function App() {
                       <div><span>Latency</span><b>{uploadResult.latency_ms.toFixed(0)} ms</b></div>
                       <div><span>Detector</span><b>{uploadResult.detector.toUpperCase()}</b></div>
                     </div>
+                    {(uploadResult.windows_analyzed ?? 1) > 1 && (
+                      <div className="kv3">
+                        <div><span>Windows scanned</span><b>{uploadResult.windows_analyzed}</b></div>
+                        <div><span>Mean risk</span><b>{Math.round((uploadResult.mean_risk_score ?? uploadResult.risk_score) * 100)}%</b></div>
+                        <div><span>Peak risk</span><b>{Math.round((uploadResult.peak_risk_score ?? uploadResult.risk_score) * 100)}%</b></div>
+                      </div>
+                    )}
                     {uploadResult.detector === 'demo' && (
                       <div className="notice">⚠ Scored by the <b>DEMO heuristic</b>, not a trained model. Modern neural TTS can pass as human here — start the backend with <span className="mono">VAUTH_DETECTOR=spectra3</span> for REAL ML scoring.</div>
                     )}
@@ -632,7 +653,7 @@ export default function App() {
                 {banner && <div className="notice">{banner}</div>}
               </div>
               <div className="card">
-                <div className="card-head sm"><span className="stat-ic purple sm">☎</span><div><strong>Vonage Voice</strong><small>Optional L16 WS adapter, disabled by default</small></div></div>
+                <div className="card-head sm"><span className="stat-ic purple sm">☎</span><div><strong>Vonage Voice</strong><small>Live L16 16 kHz WebSocket stream</small></div><span className={`pill-listen ${last && last.call_type === 'vonage' && (Date.now() - new Date(last.timestamp).getTime() < 10000) ? 'on' : ''}`}>● {last && last.call_type === 'vonage' && (Date.now() - new Date(last.timestamp).getTime() < 10000) ? 'Receiving call' : vonage?.configured ? 'Ready' : 'Idle'}</span></div>
                 <div className="call-rows">
                   <div><span>Status</span><b>{vonage == null ? '…' : vonage.configured ? 'CONFIGURED' : vonage.enabled ? 'ENABLED (host missing)' : 'DISABLED'}</b></div>
                   <div><span>Stream URL</span><b className="mono">{vonage?.stream_url || '—'}</b></div>

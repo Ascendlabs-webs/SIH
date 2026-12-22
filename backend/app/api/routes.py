@@ -108,23 +108,80 @@ async def analyze_file(
     if len(data) > s.max_upload_bytes:
         raise HTTPException(status_code=413, detail="File too large")
     name = (file.filename or "").lower()
+    ext = Path(name).suffix.lower()
     try:
-        if name.endswith(".wav") or data[:4] == b"RIFF":
+        if ext == ".wav" or data[:4] == b"RIFF":
             audio, sr = decode_input(data, s.target_sample_rate, "wav")
-        else:
-            # assume raw int16 PCM at target rate
+        elif ext in (".pcm", ".raw"):
             audio, sr = decode_input(data, s.target_sample_rate, "pcm16")
+        else:
+            # Try soundfile first (FLAC/OGG/WAV/etc.), then librosa fallback
+            # (MP3/M4A/WEBM when backend decoder exists). Never treat compressed
+            # formats as raw int16 PCM.
+            try:
+                import soundfile as sf
+
+                audio, sr = sf.read(io.BytesIO(data), dtype="float32", always_2d=False)
+                sr = int(sr)
+            except Exception as sf_exc:
+                try:
+                    import librosa
+
+                    audio, sr = librosa.load(io.BytesIO(data), sr=s.target_sample_rate, mono=True)
+                    sr = int(sr)
+                except Exception as lr_exc:
+                    raise ValueError(
+                        f"Unsupported audio format '{ext or 'unknown'}'. "
+                        "Upload a WAV, FLAC, or OGG file (or PCM16 with .pcm extension)."
+                    ) from (lr_exc or sf_exc)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Malformed audio: {exc}") from exc
-    pre = preprocess_audio(audio, sr, s.target_sample_rate)
-    windows = chunk_audio(pre["audio"], s.target_sample_rate, s.window_seconds)
+
+    from app.audio.preprocessor import resample as _rs, to_mono as _to_mono
+
+    mono = _to_mono(np.asarray(audio, dtype=np.float32))
+    if mono.size == 0:
+        raise HTTPException(status_code=400, detail="Empty audio")
+    if mono.size > int(s.max_audio_seconds * max(sr, 1)):
+        mono = mono[: int(s.max_audio_seconds * max(sr, 1))]
+    resampled = _rs(mono, int(sr), s.target_sample_rate)
+    windows = chunk_audio(resampled, s.target_sample_rate, s.window_seconds)
     if not windows:
         raise HTTPException(status_code=400, detail="Audio too short")
-    ctx = {"caller_known": caller_known, "pending_transaction": pending_transaction,
-           "sensitive_action": sensitive_action, "call_type": call_type}
+
+    ctx = {
+        "caller_known": caller_known,
+        "pending_transaction": pending_transaction,
+        "sensitive_action": sensitive_action,
+        "call_type": call_type,
+    }
     from app.services.pipeline import AnalysisPipeline
 
-    return AnalysisPipeline().process_window(windows[0], s.target_sample_rate, ctx)
+    pipe = AnalysisPipeline()
+    results = [
+        pipe.process_window(w, s.target_sample_rate, ctx, store=False)
+        for w in windows
+    ]
+    # Prefer voiced windows when picking the verdict so leading/trailing
+    # silence never hides a spoofed speech segment. Pick the peak-risk window
+    # so partial/spliced synthetic speech is always surfaced.
+    voiced = [r for r in results if r.vad_active]
+    pool = voiced if voiced else results
+    best = max(pool, key=lambda r: r.risk_score)
+    scores = [round(float(r.risk_score), 4) for r in results]
+    total_latency = round(sum(r.latency_ms for r in results), 2)
+    final = best.model_copy(
+        update={
+            "window_duration": round(float(len(resampled) / s.target_sample_rate), 3),
+            "latency_ms": total_latency,
+            "windows_analyzed": len(results),
+            "window_scores": scores,
+            "mean_risk_score": round(float(np.mean(scores)), 4),
+            "peak_risk_score": round(float(np.max(scores)), 4),
+        }
+    )
+    get_history().add(final)
+    return final
 
 
 @router.post("/demo/start", response_model=DemoStartResponse)

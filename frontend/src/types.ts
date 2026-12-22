@@ -34,6 +34,11 @@ export interface AnalysisResult {
   sample_rate: number;
   vad_active: boolean;
   detector: string;
+  call_type?: string | null;
+  windows_analyzed?: number;
+  window_scores?: number[];
+  mean_risk_score?: number | null;
+  peak_risk_score?: number | null;
   features?: FeatureSummary | null;
 }
 

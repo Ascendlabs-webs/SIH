@@ -115,6 +115,7 @@ class AnalysisPipeline:
             sample_rate=int(sr),
             vad_active=bool(feats.get("vad_active", True)),
             detector=self.detector_name,
+            call_type=str(ctx["call_type"]) if ctx.get("call_type") else None,
             features=FeatureSummary(
                 mfcc_mean=[round(float(v), 3) for v in feats.get("mfcc", [])[:13]],
                 spectral_centroid_mean=round(float(feats["spectral_centroid"]["mean"]), 2),

@@ -73,8 +73,26 @@ async def ws_vonage(ws: WebSocket):
         while len(pcm_buffer) >= win_len:
             window = pcm_buffer[:win_len]
             pcm_buffer = pcm_buffer[win_len:]
-            result = pipeline.process_window(window, settings.target_sample_rate, context)
-            await ws.send_json({"type": "analysis_result", **result.model_dump()})
+            try:
+                result = pipeline.process_window(window, settings.target_sample_rate, context)
+                await ws.send_json({"type": "analysis_result", **result.model_dump()})
+            except Exception:
+                log.exception("Vonage call %s: window analysis failed", call_id)
+
+    def flush_trailing():
+        nonlocal pcm_buffer
+        win_len = int(settings.window_seconds * settings.target_sample_rate)
+        min_keep = int(min(1.0, settings.window_seconds / 2.0) * settings.target_sample_rate)
+        if len(pcm_buffer) >= min_keep:
+            window = np.pad(
+                pcm_buffer[:win_len],
+                (0, max(0, win_len - len(pcm_buffer))),
+            )[:win_len].astype(np.float32)
+            pcm_buffer = np.zeros(0, dtype=np.float32)
+            try:
+                pipeline.process_window(window, settings.target_sample_rate, context, store=True)
+            except Exception:
+                log.exception("Vonage call %s: trailing window flush failed", call_id)
 
     try:
         while True:
@@ -128,6 +146,8 @@ async def ws_vonage(ws: WebSocket):
             else:
                 log.warning("Vonage call %s: text frame without event; ignored.", call_id)
     except WebSocketDisconnect:
+        flush_trailing()
         return
     except RuntimeError:
+        flush_trailing()
         return

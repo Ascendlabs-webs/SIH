@@ -75,6 +75,9 @@ async def vonage_answer(request: Request):
     if isinstance(body, dict) and (body.get("from") or body.get("uuid")):
         log.info("Vonage inbound call: from=%s uuid=%s",
                  body.get("from"), body.get("uuid"))
+    ws_headers = {"x-vauth-source": "vonage"}
+    if st["settings"].vonage_ws_auth_token:
+        ws_headers["Authorization"] = f"Bearer {st['settings'].vonage_ws_auth_token}"
     ncco = [
         {
             "action": "connect",
@@ -85,7 +88,7 @@ async def vonage_answer(request: Request):
                     "type": "websocket",
                     "uri": f"wss://{st['host']}/ws/vonage",
                     "content-type": AUDIO_CONTENT_TYPE,
-                    "headers": {"x-vauth-source": "vonage"},
+                    "headers": ws_headers,
                 }
             ],
         }

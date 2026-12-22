@@ -66,6 +66,11 @@ class AnalysisResult(BaseModel):
     sample_rate: int = 16000
     vad_active: bool = True
     detector: str = "demo"
+    call_type: Optional[str] = None
+    windows_analyzed: int = 1
+    window_scores: List[float] = Field(default_factory=list)
+    mean_risk_score: Optional[float] = None
+    peak_risk_score: Optional[float] = None
     features: Optional[FeatureSummary] = None
 
 

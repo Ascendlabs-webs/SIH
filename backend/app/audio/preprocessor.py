@@ -62,7 +62,7 @@ def normalize(audio: np.ndarray, peak: float = 0.95) -> np.ndarray:
     return audio.astype(np.float32)
 
 
-def noise_gate(audio: np.ndarray, threshold: float = 0.015, fade_ms: float = 5.0, sample_rate: int = TARGET_SR) -> np.ndarray:
+def noise_gate(audio: np.ndarray, threshold: float = 0.006, fade_ms: float = 5.0, sample_rate: int = TARGET_SR) -> np.ndarray:
     """Zero out sub-threshold samples with a short smoothing window."""
     audio = np.asarray(audio, dtype=np.float32)
     if audio.size == 0:
