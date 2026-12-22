@@ -25,41 +25,38 @@ for %%A in (%*) do (
 )
 
 echo ============================================================
-echo   VAuth - Local Automatic Setup ^& Launcher (Windows)
+echo   VAuth - Automatic Setup ^& Launcher (Windows)
 echo ============================================================
 echo.
 
-:: 1. Locate Python (prefer 3.11 via py launcher)
-set "SYS_PY="
-where py >nul 2>nul
-if %ERRORLEVEL%==0 (
-    py -3.11 -c "import sys" >nul 2>nul && set "SYS_PY=py -3.11"
-    if not defined SYS_PY py -3.10 -c "import sys" >nul 2>nul && set "SYS_PY=py -3.10"
-    if not defined SYS_PY py -3 -c "import sys" >nul 2>nul && set "SYS_PY=py -3"
+:: 1. Locate Python 3.10+ (auto-install Python 3.11 if missing)
+call :find_python
+if not defined SYS_PY (
+    echo [INFO] Python 3.10+ not found. Downloading and installing Python 3.11 ...
+    call :install_python
+    call :refresh_path
+    call :find_python
 )
 if not defined SYS_PY (
-    where python >nul 2>nul && set "SYS_PY=python"
-)
-if not defined SYS_PY (
-    echo [ERROR] Python 3.10+ was not found on PATH.
-    echo         Install Python 3.11 from https://www.python.org/downloads/
-    echo         Make sure to check "Add python.exe to PATH".
+    echo [ERROR] Could not install or locate Python 3.11 automatically.
+    echo         Please install it from https://www.python.org/downloads/
+    echo         and check "Add python.exe to PATH", then re-run run.bat.
     pause
     exit /b 1
 )
 echo [OK] Python: %SYS_PY%
 
-:: 2. Locate Node.js / npm
-where node >nul 2>nul
-if not %ERRORLEVEL%==0 (
-    echo [ERROR] Node.js was not found on PATH.
-    echo         Install Node.js LTS from https://nodejs.org/
-    pause
-    exit /b 1
+:: 2. Locate Node.js / npm (auto-install Node.js LTS if missing)
+call :find_node
+if not defined NODE_OK (
+    echo [INFO] Node.js / npm not found. Downloading and installing Node.js LTS ...
+    call :install_node
+    call :refresh_path
+    call :find_node
 )
-where npm >nul 2>nul
-if not %ERRORLEVEL%==0 (
-    echo [ERROR] npm was not found on PATH.
+if not defined NODE_OK (
+    echo [ERROR] Could not install or locate Node.js LTS automatically.
+    echo         Please install it from https://nodejs.org/ and re-run run.bat.
     pause
     exit /b 1
 )
@@ -201,6 +198,72 @@ echo.
 echo Done! Close the "VAuth Backend" and "VAuth Frontend" windows to stop.
 echo Tip: To force a mode later, run:  run.bat spectra3   or   run.bat demo
 echo      To reinstall packages, run: run.bat --reinstall
+exit /b 0
+
+:: ---------------- Subroutines ----------------
+
+:find_python
+set "SYS_PY="
+where py >nul 2>nul
+if %ERRORLEVEL%==0 (
+    py -3.11 -c "import sys" >nul 2>nul && set "SYS_PY=py -3.11"
+    if not defined SYS_PY py -3.10 -c "import sys" >nul 2>nul && set "SYS_PY=py -3.10"
+    if not defined SYS_PY py -3 -c "import sys" >nul 2>nul && set "SYS_PY=py -3"
+)
+if not defined SYS_PY (
+    if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
+        set "SYS_PY="%LOCALAPPDATA%\Programs\Python\Python311\python.exe""
+    )
+)
+if not defined SYS_PY (
+    where python >nul 2>nul && python -c "import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)" >nul 2>nul && set "SYS_PY=python"
+)
+exit /b 0
+
+:install_python
+where winget >nul 2>nul
+if %ERRORLEVEL%==0 (
+    echo       Trying winget ^(Python.Python.3.11^)...
+    winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements
+    if !ERRORLEVEL!==0 exit /b 0
+    echo       winget user install did not succeed, trying direct official installer ...
+)
+set "PY_INST=%TEMP%\python-3.11.9-amd64.exe"
+echo       Downloading Python 3.11.9 from python.org ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe' -OutFile '%PY_INST%'"
+if not exist "%PY_INST%" exit /b 1
+echo       Installing Python 3.11.9 ^(adding to PATH^)...
+"%PY_INST%" /passive InstallAllUsers=0 PrependPath=1 Include_test=0
+del /q "%PY_INST%" >nul 2>nul
+exit /b 0
+
+:find_node
+set "NODE_OK="
+if exist "C:\Program Files\nodejs\node.exe" set "PATH=C:\Program Files\nodejs;%PATH%"
+where node >nul 2>nul && where npm >nul 2>nul && set "NODE_OK=1"
+exit /b 0
+
+:install_node
+where winget >nul 2>nul
+if %ERRORLEVEL%==0 (
+    echo       Trying winget ^(OpenJS.NodeJS.LTS^)...
+    winget install -e --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements
+    if !ERRORLEVEL!==0 exit /b 0
+    echo       winget install did not succeed, trying direct official MSI ...
+)
+set "NODE_INST=%TEMP%\node-lts-x64.msi"
+echo       Downloading latest Node.js LTS MSI from nodejs.org ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $lts = (Invoke-RestMethod 'https://nodejs.org/dist/index.json' | Where-Object { $_.lts } | Select-Object -First 1).version; $url = 'https://nodejs.org/dist/' + $lts + '/node-' + $lts + '-x64.msi'; Invoke-WebRequest -Uri $url -OutFile '%NODE_INST%'"
+if not exist "%NODE_INST%" exit /b 1
+echo       Installing Node.js LTS ...
+msiexec /i "%NODE_INST%" /passive /norestart
+del /q "%NODE_INST%" >nul 2>nul
+exit /b 0
+
+:refresh_path
+for /f "usebackq tokens=*" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"`) do set "PATH=%%P"
+if exist "C:\Program Files\nodejs\node.exe" set "PATH=C:\Program Files\nodejs;%PATH%"
+if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" set "PATH=%LOCALAPPDATA%\Programs\Python\Python311;%LOCALAPPDATA%\Programs\Python\Python311\Scripts;%PATH%"
 exit /b 0
 
 :pip_fail
